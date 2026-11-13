@@ -17,9 +17,9 @@ MuJoCo transport and `soccer-rl` training consume identical actuator models.
 
 ```
 soccer_sysid/            # installable package (pip install -e .)
-├── drivers/             # RS02 CAN framing + motor class (CH341 USB-CAN debugger)
+├── drivers/             # RS-series CAN framing + motor class (CH341 USB-CAN debugger)
 ├── trajectories/        # excitation signals (chirp, multi-sine, lift-and-drop, ...)
-└── cli.py               # direct motor control CLI (`rs02 ...`)
+└── cli.py               # direct motor control CLI (`rs ...`)
 experiments/             # bench protocols: record trajectories to data/raw/   → README
 data/
 ├── raw/                 # recordings (gitignored — backed up out of git)
@@ -63,13 +63,32 @@ python3 -m venv .venv && source .venv/bin/activate
 pip install -e ".[sim,fit]"
 ```
 
+## Motor models
+
+The wire protocol is identical across RS models; only the MIT-mode CAN encode
+ranges differ (`soccer_sysid/drivers/rs_can.py: MODELS`). **The model is a required
+parameter everywhere** — a mismatch does not fail loudly, it silently rescales
+kp/kd (10x between RS02 and RS03) and decodes vel/torque wrong.
+
+| Model | vel (rad/s) | torque (Nm) | Kp range | Kd range |
+|---|---|---|---|---|
+| RS00 | ±33 | ±14 | 0–500 | 0–5 |
+| RS02 | ±44 | ±17 | 0–500 | 0–5 |
+| RS03 | ±20 | ±60 | 0–5000 | 0–100 |
+| RS06 | ±50 | ±36 | 0–5000 | 0–100 |
+
+Position range is shared: ±12.57 rad. Set `RS_MODEL` once per bench session
+instead of passing `-m` every time.
+
 ## Quick start
 
 ```bash
+export RS_MODEL=RS03        # motor on the bench right now
+
 # 1. Check and zero the motor
-rs02 read 1
-rs02 init 1
-rs02 zero 1 --rate 0.3 --set-mech-zero
+rs read 1
+rs init 1
+rs zero 1 --rate 0.3 --set-mech-zero
 
 # 2. Run an identification trajectory (records to data/raw/<traj>/)
 python experiments/record.py sin_time_square    # primary chirp, 30 s
@@ -95,29 +114,29 @@ rig, motor serial, trajectories) — fits only cite manifested datasets.
 
 Recording CSV columns: `t_s, cmd_rad, act_rad, err_rad, vel_rads, torque_nm, temp_c`.
 
-## Direct motor control (rs02 CLI)
+## Direct motor control (rs CLI)
 
 ```bash
-rs02 read 1                          # single feedback read
-rs02 read-loop 1 --hz 50             # continuous poll
-rs02 goto 1 1.57 0.3                 # ramp to position
-rs02 sine 1 --amp 0.2 --freq 0.25    # sine sweep
-rs02 zero 1 --rate 0.3               # slow ramp to zero
-rs02 set-zero 1                      # set mech zero at current pos
-rs02 set-id 1 2                      # change CAN ID
-rs02 off 1                           # disable output
+rs -m RS03 read 1                    # single feedback read (or export RS_MODEL)
+rs -m RS03 read-loop 1 --hz 50       # continuous poll
+rs -m RS03 goto 1 1.57 0.3           # ramp to position
+rs -m RS03 sine 1 --amp 0.2 --freq 0.25   # sine sweep
+rs -m RS03 zero 1 --rate 0.3         # slow ramp to zero
+rs -m RS03 set-zero 1                # set mech zero at current pos
+rs -m RS03 set-id 1 2                # change CAN ID
+rs -m RS03 off 1                     # disable output
 ```
 
-Port defaults to `/dev/ttyCH341USB0` or the `RS02_PORT` environment variable.
+Port defaults to `/dev/ttyCH341USB0` or the `RS_PORT` environment variable.
 
 ## CAN protocol
 
-Communication is CH341 serial at **921600 baud**. Frames use the RobStride RS02
-extended-ID format:
+Communication is CH341 serial at **921600 baud**. Frames use the RobStride
+extended-ID format (identical across RS models):
 
 | Direction | CAN ID | Payload |
 |---|---|---|
 | TX | bits[28:24]=comm_type, [23:8]=torque_ff, [7:0]=motor_id | 8 B: pos[2] vel[2] kp[2] kd[2] |
 | RX | bits[28:24]=COMM_FEEDBACK, [15:14]=mode, [13:8]=faults, [7:0]=motor_id | 8 B: pos[2] vel[2] torq[2] temp[2] |
 
-RS02 physical limits: ±12.57 rad, ±44 rad/s, ±17 Nm, Kp 0–500, Kd 0–5.
+Per-model encode ranges are in the Motor models table above.

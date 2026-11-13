@@ -1,14 +1,15 @@
-"""RS02 motor API over raw CH341 Robstride serial framing."""
+"""RobStride RS-series motor API over raw CH341 Robstride serial framing."""
 import math
 import time
 from collections.abc import Callable, Sequence
-from typing import Optional
+from typing import Optional, Union
 
 import serial
 
-from .rs02_can import (
+from .rs_can import (
     DeviceId,
     Feedback,
+    MotorModel,
     decode_device_id,
     decode_feedback,
     decode_raw_frame,
@@ -20,6 +21,7 @@ from .rs02_can import (
     encode_raw_frame,
     encode_set_motor_id,
     encode_set_zero,
+    get_model,
 )
 
 DEFAULT_PORT = "/dev/ttyCH341USB0"
@@ -66,18 +68,29 @@ def sine_setpoint(
     return pos, vel
 
 
-class RS02Motor:
+class RSMotor:
+    """One RobStride motor on a CH341 USB-CAN serial adapter.
+
+    `model` selects the MIT-mode CAN encode ranges (they differ per RS model and a
+    mismatch silently rescales kp/kd and misreads vel/torque) — it is required and
+    must match the motor on the bus. Multi-motor helpers assume all motors on the
+    bus are the same model.
+    """
+
     def __init__(
         self,
         port: str = DEFAULT_PORT,
         motor_id: int = 1,
         baud: int = DEFAULT_BAUD,
         rx_timeout: float = 0.15,
+        *,
+        model: Union[str, MotorModel],
     ):
         self.port = port
         self.motor_id = motor_id
         self.baud = baud
         self.rx_timeout = rx_timeout
+        self.model = get_model(model) if isinstance(model, str) else model
         self._ser: Optional[serial.Serial] = None
         self._buf = b""
 
@@ -91,7 +104,7 @@ class RS02Motor:
             self._ser.close()
         self._ser = None
 
-    def __enter__(self) -> "RS02Motor":
+    def __enter__(self) -> "RSMotor":
         self.open()
         return self
 
@@ -140,7 +153,7 @@ class RS02Motor:
                 continue
 
             self._buf = self._buf[frame.end:]
-            fb = decode_feedback(frame.arb_id, frame.data)
+            fb = decode_feedback(frame.arb_id, frame.data, self.model)
             if fb is not None and fb.motor_id == target_id:
                 return fb
             if time.monotonic() >= deadline:
@@ -167,7 +180,7 @@ class RS02Motor:
                 continue
 
             self._buf = self._buf[frame.end:]
-            fb = decode_feedback(frame.arb_id, frame.data)
+            fb = decode_feedback(frame.arb_id, frame.data, self.model)
             if fb is not None:
                 return fb
             if time.monotonic() >= deadline:
@@ -257,7 +270,7 @@ class RS02Motor:
         ser = self._require_open()
         ser.reset_input_buffer()
         self._buf = b""
-        self._send(*encode_mit(self.motor_id, pos, vel, kp, kd, torque))
+        self._send(*encode_mit(self.motor_id, pos, vel, kp, kd, torque, self.model))
         return self._recv_feedback(timeout)
 
     def mit_send(
@@ -269,7 +282,7 @@ class RS02Motor:
         torque: float = 0.0,
     ) -> None:
         """Send one MIT frame without waiting for feedback."""
-        self._send(*encode_mit(self.motor_id, pos, vel, kp, kd, torque))
+        self._send(*encode_mit(self.motor_id, pos, vel, kp, kd, torque, self.model))
 
     def mit_send_for(
         self,
@@ -281,7 +294,7 @@ class RS02Motor:
         torque: float = 0.0,
     ) -> None:
         """Send one MIT frame to a specific motor without waiting for feedback."""
-        self._send(*encode_mit(motor_id, pos, vel, kp, kd, torque))
+        self._send(*encode_mit(motor_id, pos, vel, kp, kd, torque, self.model))
 
     def read(self, timeout: Optional[float] = None) -> Optional[Feedback]:
         """Read state with a zero-gain MIT ping."""
@@ -292,7 +305,7 @@ class RS02Motor:
         ser = self._require_open()
         ser.reset_input_buffer()
         self._buf = b""
-        self._send(*encode_mit(motor_id, 0.0, 0.0, 0.0, 0.0, 0.0))
+        self._send(*encode_mit(motor_id, 0.0, 0.0, 0.0, 0.0, 0.0, self.model))
         return self._recv_feedback(timeout, motor_id=motor_id)
 
     def read_enable(self, timeout: Optional[float] = None) -> Optional[Feedback]:

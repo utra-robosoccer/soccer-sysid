@@ -1,19 +1,22 @@
-"""Raw CH341 CLI for Robstride USB-CAN debugging.
+"""Raw CH341 CLI for RobStride USB-CAN debugging.
 
-Examples:
-  python3 tools/robostride_usb_can/cli.py read 1
-  python3 tools/robostride_usb_can/cli.py init 1
-  python3 tools/robostride_usb_can/cli.py mit 1 0 0 0 0 0
-  python3 tools/robostride_usb_can/cli.py command 1 0 0 15 1 0 --duration 2
-  python3 tools/robostride_usb_can/cli.py sine 1 --amp 0.20 --freq 0.25 --duration 8
-  python3 tools/robostride_usb_can/cli.py sine-chain 1 2 --amp 0.20 --freq 0.25 --duration 8
-  python3 tools/robostride_usb_can/cli.py goto 1 1.57 0.30
-  python3 tools/robostride_usb_can/cli.py zero 1 --rate 0.30
-  python3 tools/robostride_usb_can/cli.py zero-vel 1 --rate 0.50
-  python3 tools/robostride_usb_can/cli.py off 1
-  python3 tools/robostride_usb_can/cli.py scan-ids
-  python3 tools/robostride_usb_can/cli.py set-zero 1
-  python3 tools/robostride_usb_can/cli.py set-id 1 2
+The motor model is required (sets the MIT CAN encode ranges): pass --model/-m or
+set RS_MODEL in the environment.
+
+Examples (RS_MODEL=RS03 exported, or add `-m RS03` after `rs`):
+  rs read 1
+  rs init 1
+  rs mit 1 0 0 0 0 0
+  rs command 1 0 0 15 1 0 --duration 2
+  rs sine 1 --amp 0.20 --freq 0.25 --duration 8
+  rs sine-chain 1 2 --amp 0.20 --freq 0.25 --duration 8
+  rs goto 1 1.57 0.30
+  rs zero 1 --rate 0.30
+  rs zero-vel 1 --rate 0.50
+  rs off 1
+  rs scan-ids
+  rs set-zero 1
+  rs set-id 1 2
 """
 import os
 import time
@@ -21,11 +24,11 @@ from typing import Optional
 
 import click
 
-from soccer_sysid.drivers.rs02_can import Feedback
-from soccer_sysid.drivers.rs02_motor import DEFAULT_BAUD, DEFAULT_PORT, RS02Motor
+from soccer_sysid.drivers.rs_can import MODELS, Feedback
+from soccer_sysid.drivers.rs_motor import DEFAULT_BAUD, DEFAULT_PORT, RSMotor
 
-DEFAULT_CLI_PORT = os.environ.get("RS02_PORT", DEFAULT_PORT)
-DEFAULT_CLI_BAUD = int(os.environ.get("RS02_BAUD", str(DEFAULT_BAUD)))
+DEFAULT_CLI_PORT = os.environ.get("RS_PORT", os.environ.get("RS02_PORT", DEFAULT_PORT))
+DEFAULT_CLI_BAUD = int(os.environ.get("RS_BAUD", os.environ.get("RS02_BAUD", str(DEFAULT_BAUD))))
 
 
 def _fmt(idx: int, fb: Optional[Feedback]) -> str:
@@ -33,23 +36,28 @@ def _fmt(idx: int, fb: Optional[Feedback]) -> str:
 
 
 @click.group()
+@click.option("--model", "-m", required=True, envvar="RS_MODEL",
+              type=click.Choice(list(MODELS), case_sensitive=False),
+              help="motor model on the bus (sets MIT CAN encode ranges; wrong model "
+                   "silently rescales kp/kd). Env: RS_MODEL")
 @click.option("--port", default=DEFAULT_CLI_PORT, show_default=True)
 @click.option("--baud", default=DEFAULT_CLI_BAUD, show_default=True)
 @click.option("--rx-timeout", default=0.15, show_default=True, help="feedback wait time per frame")
 @click.pass_context
-def cli(ctx: click.Context, port: str, baud: int, rx_timeout: float) -> None:
+def cli(ctx: click.Context, model: str, port: str, baud: int, rx_timeout: float) -> None:
     """Robstride commands over raw CH341 USB-CAN serial framing."""
     ctx.ensure_object(dict)
-    ctx.obj.update(port=port, baud=baud, rx_timeout=rx_timeout)
+    ctx.obj.update(model=model, port=port, baud=baud, rx_timeout=rx_timeout)
 
 
-def _motor(ctx: click.Context, motor_id: int) -> RS02Motor:
+def _motor(ctx: click.Context, motor_id: int) -> RSMotor:
     o = ctx.obj
-    return RS02Motor(
+    return RSMotor(
         port=o["port"],
         baud=o["baud"],
         motor_id=motor_id,
         rx_timeout=o["rx_timeout"],
+        model=o["model"],
     )
 
 

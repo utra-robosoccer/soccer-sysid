@@ -1,6 +1,10 @@
-"""RS02 CAN frame encoding and decoding - private 29-bit extended protocol.
+"""RobStride RS-series CAN frame encoding and decoding - private 29-bit extended protocol.
 
-Sources: RS02 user manual (chapter 4), soccer-firmware/slave/robostride.h/.c
+The wire protocol (frame types, ID layout, payload layout) is identical across RS
+models; only the MIT-mode float<->uint16 encode ranges differ per model (MODELS table).
+
+Sources: RS02/RS03 user manuals (chapter 4), soccer-firmware/slave/robostride.h/.c,
+soccer-firmware configs (per-model MotorCanRange tables).
 
 29-bit extended ID layout:  mode[28:24] | data[23:8] | node_id[7:0]
 """
@@ -34,17 +38,45 @@ FAULT_OVERHEAT       = 2
 FAULT_DRIVER         = 1
 FAULT_UNDERVOLTAGE   = 0
 
-# Parameter ranges from the RS02 user manual / K-Scale Robstride host protocol.
-P_MIN  = -12.57
-P_MAX  =  12.57   # rad, approximately +/- 4*pi
-V_MIN  = -44.0
-V_MAX  =  44.0    # rad/s
-KP_MIN =   0.0
-KP_MAX = 500.0
-KD_MIN =   0.0
-KD_MAX =   5.0
-T_MIN  = -17.0
-T_MAX  =  17.0    # Nm
+# Position encode range is shared across all RS models.
+P_MIN = -12.57
+P_MAX =  12.57    # rad, approximately +/- 4*pi
+
+
+@dataclass(frozen=True)
+class MotorModel:
+    """Per-model MIT-mode CAN encode ranges (Type-1/Type-2 float<->uint16 scaling).
+
+    Getting the model wrong does not fail loudly: kp/kd are silently rescaled by
+    the range ratio (10x between RS02 and RS03) and feedback vel/torque decode
+    wrong. Always pass the model of the motor actually on the bus.
+    """
+    name: str
+    v_min: float      # rad/s
+    v_max: float
+    t_min: float      # Nm
+    t_max: float
+    kp_min: float
+    kp_max: float
+    kd_min: float
+    kd_max: float
+
+
+# Ranges from the RobStride user manuals; mirrors the per-model MotorCanRange
+# tables in soccer-firmware configs (docs/robostride-motor-reference.md).
+MODELS: dict[str, MotorModel] = {
+    "RS00": MotorModel("RS00", -33.0, 33.0, -14.0, 14.0, 0.0,  500.0, 0.0,   5.0),
+    "RS02": MotorModel("RS02", -44.0, 44.0, -17.0, 17.0, 0.0,  500.0, 0.0,   5.0),
+    "RS03": MotorModel("RS03", -20.0, 20.0, -60.0, 60.0, 0.0, 5000.0, 0.0, 100.0),
+    "RS06": MotorModel("RS06", -50.0, 50.0, -36.0, 36.0, 0.0, 5000.0, 0.0, 100.0),
+}
+
+
+def get_model(name: str) -> MotorModel:
+    model = MODELS.get(name.upper().strip())
+    if model is None:
+        raise ValueError(f"unknown motor model {name!r}; known: {', '.join(MODELS)}")
+    return model
 
 
 def _enc(val: float, lo: float, hi: float, bits: int) -> int:
@@ -111,20 +143,21 @@ def encode_mit(
     kp: float,
     kd: float,
     torque: float,
+    model: MotorModel,
 ) -> tuple[int, bytes]:
     """Type 1 operation control frame.
 
     Torque feed-forward is packed into the CAN ID data field (bits 23:8).
     Payload is 8 bytes big-endian: pos[2] vel[2] kp[2] kd[2].
     """
-    torq_u = _enc(torque, T_MIN, T_MAX, 16)
+    torq_u = _enc(torque, model.t_min, model.t_max, 16)
     arb_id = make_id(COMM_MIT, motor_id, data=torq_u)
     payload = struct.pack(
         ">HHHH",
         _enc(pos, P_MIN, P_MAX, 16),
-        _enc(vel, V_MIN, V_MAX, 16),
-        _enc(kp,  KP_MIN, KP_MAX, 16),
-        _enc(kd,  KD_MIN, KD_MAX, 16),
+        _enc(vel, model.v_min, model.v_max, 16),
+        _enc(kp,  model.kp_min, model.kp_max, 16),
+        _enc(kd,  model.kd_min, model.kd_max, 16),
     )
     return arb_id, payload
 
@@ -212,7 +245,7 @@ class Feedback:
         )
 
 
-def decode_feedback(arb_id: int, data: bytes) -> Optional["Feedback"]:
+def decode_feedback(arb_id: int, data: bytes, model: MotorModel) -> Optional["Feedback"]:
     """Type 2 feedback frame.
 
     CAN ID data field layout (robostride.h masks):
@@ -237,8 +270,8 @@ def decode_feedback(arb_id: int, data: bytes) -> Optional["Feedback"]:
         mode=fb_mode,
         faults=faults,
         pos=_dec(p_raw, P_MIN, P_MAX, 16),
-        vel=_dec(v_raw, V_MIN, V_MAX, 16),
-        torque=_dec(t_raw, T_MIN, T_MAX, 16),
+        vel=_dec(v_raw, model.v_min, model.v_max, 16),
+        torque=_dec(t_raw, model.t_min, model.t_max, 16),
         temp=temp_raw / 10.0,
     )
 

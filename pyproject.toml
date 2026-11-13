@@ -21,7 +21,7 @@ sim = ["mujoco"]
 fit = ["scipy"]
 
 [project.scripts]
-rs02 = "soccer_sysid.cli:cli"
+rs = "soccer_sysid.cli:cli"
 
 [tool.setuptools.packages.find]
 include = ["soccer_sysid*"]

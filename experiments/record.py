@@ -1,15 +1,18 @@
 """Run an excitation trajectory on an RS02 motor and record to data/raw/.
 
+The motor model is required (sets the MIT CAN encode ranges): pass --model/-m or
+set RS_MODEL in the environment.
+
 Usage:
-    python experiments/record.py sin_time_square
-    python experiments/record.py sin_sin --id 1 --kp 30 --kd 2
-    python experiments/record.py lift_and_drop --id 1
-    python experiments/record.py up_and_down --id 1 --duration 12
-    python experiments/record.py nothing --id 1
-    python experiments/record.py sin_time_square --port /dev/ttyCH341USB1 --id 2 --amp 0.8 --k 0.15
+    python experiments/record.py sin_time_square -m RS03
+    python experiments/record.py sin_sin -m RS03 --id 1 --kp 30 --kd 2
+    python experiments/record.py lift_and_drop -m RS03 --id 1
+    python experiments/record.py up_and_down -m RS03 --id 1 --duration 12
+    python experiments/record.py nothing -m RS03 --id 1
+    python experiments/record.py sin_time_square -m RS02 --port /dev/ttyCH341USB1 --id 2 --amp 0.8
 
 Output:
-    data/raw/<traj_name>/<YYYYMMDD_HHMMSS>_id<N>_kp<kp>_kd<kd>.csv
+    data/raw/<traj_name>/<YYYYMMDD_HHMMSS>_<model>_id<N>_kp<kp>_kd<kd>.csv
 
 Columns:
     t_s, cmd_rad, act_rad, err_rad, vel_rads, torque_nm, temp_c
@@ -21,7 +24,8 @@ import time
 from datetime import datetime
 from pathlib import Path
 
-from soccer_sysid.drivers.rs02_motor import RS02Motor, DEFAULT_PORT, DEFAULT_BAUD
+from soccer_sysid.drivers.rs_can import MODELS
+from soccer_sysid.drivers.rs_motor import RSMotor, DEFAULT_PORT, DEFAULT_BAUD
 from soccer_sysid.trajectories import traj_list
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -39,6 +43,7 @@ def _print_header() -> None:
 
 def run(
     traj_name: str,
+    model: str,
     port: str,
     motor_id: int,
     kp: float,
@@ -53,18 +58,19 @@ def run(
     dt = 1.0 / hz
 
     stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-    out_path = Path(out_dir) / traj_name / f"{stamp}_id{motor_id}_kp{kp:.0f}_kd{kd:.0f}.csv"
+    out_path = (Path(out_dir) / traj_name
+                / f"{stamp}_{model.lower()}_id{motor_id}_kp{kp:.0f}_kd{kd:.0f}.csv")
     out_path.parent.mkdir(parents=True, exist_ok=True)
 
     print(f"\nTrajectory : {traj_name}  ({total:.1f} s)")
-    print(f"Motor      : ID {motor_id} on {port}")
+    print(f"Motor      : {model} ID {motor_id} on {port}")
     print(f"Gains      : kp={kp}  kd={kd}  hz={hz:.0f}")
     print(f"Output     : {out_path}")
     print()
 
     rows: list[dict] = []
 
-    with RS02Motor(port=port, motor_id=motor_id, baud=DEFAULT_BAUD) as m:
+    with RSMotor(port=port, motor_id=motor_id, baud=DEFAULT_BAUD, model=model) as m:
         print("Initializing motor (MIT mode + enable)...")
         fb = m.init_mit()
         if fb is None:
@@ -146,7 +152,12 @@ def main() -> None:
         formatter_class=argparse.ArgumentDefaultsHelpFormatter,
     )
     ap.add_argument("trajectory", choices=list(traj_list), help="trajectory to run")
-    ap.add_argument("--port", default=os.environ.get("RS02_PORT", DEFAULT_PORT))
+    ap.add_argument("--model", "-m", choices=list(MODELS),
+                    type=lambda s: s.upper(),
+                    default=os.environ.get("RS_MODEL"),
+                    help="motor model on the bus (sets MIT CAN encode ranges). Env: RS_MODEL")
+    ap.add_argument("--port", default=os.environ.get("RS_PORT",
+                    os.environ.get("RS02_PORT", DEFAULT_PORT)))
     ap.add_argument("--id", type=int, default=1, dest="motor_id", metavar="MOTOR_ID")
     ap.add_argument("--kp", type=float, default=DEFAULT_KP, help="position gain")
     ap.add_argument("--kd", type=float, default=DEFAULT_KD, help="damping gain")
@@ -158,6 +169,8 @@ def main() -> None:
     ap.add_argument("--amp", type=float, default=1.0, help="[sin_time_square] amplitude in rad")
     ap.add_argument("--k", type=float, default=0.1, help="[sin_time_square] sweep rate constant")
     args = ap.parse_args()
+    if not args.model:
+        ap.error("--model is required (or set RS_MODEL in the environment)")
 
     traj_kwargs: dict = {}
     if args.trajectory == "sin_time_square":
@@ -165,6 +178,7 @@ def main() -> None:
 
     run(
         traj_name=args.trajectory,
+        model=args.model,
         port=args.port,
         motor_id=args.motor_id,
         kp=args.kp,
