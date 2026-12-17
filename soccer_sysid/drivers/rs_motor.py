@@ -132,17 +132,31 @@ class RSMotor:
                     break
                 self._buf = self._buf[frame.end:]
 
+    @staticmethod
+    def _read_available(ser: serial.Serial, blocking: bool) -> bytes:
+        """Read without over-blocking: wait for 1 byte, then drain the buffer.
+
+        ser.read(n) blocks until n bytes OR the port timeout — asking for a
+        big chunk burns the full timeout on every frame.
+        """
+        if blocking:
+            chunk = ser.read(1)
+            if not chunk:
+                return b""
+        else:
+            chunk = b""
+        waiting = getattr(ser, "in_waiting", 0)
+        if waiting:
+            chunk += ser.read(waiting)
+        return chunk
+
     def _recv_feedback(self, timeout: Optional[float] = None, motor_id: Optional[int] = None) -> Optional[Feedback]:
         ser = self._require_open()
         wait_time = self.rx_timeout if timeout is None else timeout
         deadline = time.monotonic() + wait_time
         target_id = self.motor_id if motor_id is None else motor_id
         while True:
-            if wait_time <= 0.0:
-                waiting = getattr(ser, "in_waiting", 0)
-                chunk = ser.read(waiting) if waiting else b""
-            else:
-                chunk = ser.read(256)
+            chunk = self._read_available(ser, blocking=wait_time > 0.0)
             if chunk:
                 self._buf += chunk
 
@@ -165,11 +179,7 @@ class RSMotor:
         wait_time = self.rx_timeout if timeout is None else timeout
         deadline = time.monotonic() + wait_time
         while True:
-            if wait_time <= 0.0:
-                waiting = getattr(ser, "in_waiting", 0)
-                chunk = ser.read(waiting) if waiting else b""
-            else:
-                chunk = ser.read(256)
+            chunk = self._read_available(ser, blocking=wait_time > 0.0)
             if chunk:
                 self._buf += chunk
 
@@ -192,7 +202,7 @@ class RSMotor:
         wait_time = self.rx_timeout if timeout is None else timeout
         deadline = time.monotonic() + wait_time
         while True:
-            chunk = ser.read(256) if wait_time > 0.0 else b""
+            chunk = self._read_available(ser, blocking=wait_time > 0.0)
             if chunk:
                 self._buf += chunk
 

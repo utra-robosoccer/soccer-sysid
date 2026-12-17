@@ -10,14 +10,11 @@ __pycache__/
 build/
 dist/
 
-# Raw experiment data stays out of git — tracked via data/manifest.yaml instead.
-# (.gitkeep and manifest.yaml remain tracked.)
-data/raw/*
-!data/raw/.gitkeep
+# Raw experiment data is tracked in git (small CAN logs, ~15 MB).
 
 # Generated plots / scratch output
 *.png
-!figures/**/*.png
+!results/**/*.png
 
 # Local tool state
 .claude/settings.local.json

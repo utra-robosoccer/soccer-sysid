@@ -162,6 +162,20 @@ def encode_mit(
     return arb_id, payload
 
 
+def decode_mit_command(arb_id: int, data: bytes, model: MotorModel) -> tuple[float, float, float, float, float]:
+    """Inverse of encode_mit: recover (pos, vel, kp, kd, torque) from the frame
+    bytes — the values the motor will act on, quantisation included."""
+    p_raw, v_raw, kp_raw, kd_raw = struct.unpack(">HHHH", data)
+    _, torq_u, _ = parse_id(arb_id)
+    return (
+        _dec(p_raw, P_MIN, P_MAX, 16),
+        _dec(v_raw, model.v_min, model.v_max, 16),
+        _dec(kp_raw, model.kp_min, model.kp_max, 16),
+        _dec(kd_raw, model.kd_min, model.kd_max, 16),
+        _dec(torq_u, model.t_min, model.t_max, 16),
+    )
+
+
 def encode_get_motor_id(motor_id: int) -> tuple[int, bytes]:
     """Type 0 get device ID / MCU ID."""
     return make_id(COMM_GET_ID, motor_id, data=MASTER_ID), bytes(8)
