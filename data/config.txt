@@ -1,0 +1,23 @@
+fixed location weights
+m1 = 1395g
+m2 = 2227g
+
+PLA motor mount = 41g
+Motor mount screws = 9g
+Arm = 210g
+COM 12cm from center of rotation
+
+variable location weights
+Arm weight mount = 31g
+Weight cap = 11g
+
+160mm PLA bar from bottom = 5g
+
+distances
+Center of rotation to end of arm = 5.5 + 137.5 + 40 + 167 = 350 mm
+Bottom of arm to bottom of weight mount = depends on PLA  bars inserted
+Bottom of weight mount to center of weight = 30mm
+
+COM of weights should be Total arm distance - PLA bar - 30mm
+
+
